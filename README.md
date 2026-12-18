@@ -13,6 +13,21 @@ They share the code in `web/core/` for OTP generation, base32, `otpauth://` pars
 
 ---
 
+## Download
+
+- **Web app (recommended):** open **https://usenalvo.github.io/signet/** and choose **Install** (Chrome, Edge) or **Add to Home Screen** (Safari). It works offline after the first visit.
+- **Everything else** is on the [latest release](https://github.com/usenalvo/signet/releases/latest):
+  - `signet-setup-*.exe` or `signet-desktop-*.exe`: Windows desktop app. It isn't code-signed, so Windows SmartScreen will warn; choose **More info → Run anyway**.
+  - `signet-extension-*.zip`: browser extension for Chrome and Edge. Unzip it, open `chrome://extensions`, turn on **Developer mode**, and **Load unpacked** the unzipped folder.
+  - `signet-android-*-debug-untested.apk`: Android app. **Untested:** it builds and its unit tests pass, but it has not been run on a phone yet. Debug-signed; Android will ask you to allow installs from your browser or file manager.
+- **CLI:** clone the repo and run `node cli/signet.js` (Node 20+), or `npm link` for a `signet` command.
+
+iOS and macOS builds aren't published yet. The iOS app needs to be built in Xcode (see [iOS app and widget](#ios-app-and-widget)).
+
+GitHub Pages can't send custom response headers, so the hosted app relies on its `<meta>` Content-Security-Policy and can't set `frame-ancestors`/`X-Frame-Options`. Self-host with the headers below if that matters to you.
+
+---
+
 ## Quick start
 
 Requirements: Node.js 20 or later. The app has **no runtime dependencies**. The dev dependencies (`jsqr`, `qrcode-generator`, `simple-icons`) are only used to regenerate files that are already committed in `web/vendor/` and `web/core/issuer-icons.js`.
