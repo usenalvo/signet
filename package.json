@@ -12,7 +12,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "serve": "node scripts/serve.js",
     "cli": "node cli/signet.js",
     "build:icons": "node scripts/build-issuer-icons.js && node scripts/make-app-icons.js",
