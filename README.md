@@ -1,5 +1,7 @@
 # Signet
 
+**[Download Signet 1.1.0](https://github.com/usenalvo/signet/releases/latest)** for Windows, Android or your browser, or **[open the web app](https://usenalvo.github.io/signet/)** and install it from there. Details in [Download](#download).
+
 Signet is a two-factor authenticator in the Nalvo/Oriva family (alongside Wisp and Relay). It generates TOTP and HOTP codes, keeps them on your device, and talks to no server.
 
 It comes in several parts, all built on the same web app and core code:
@@ -16,10 +18,10 @@ They share the code in `web/core/` for OTP generation, base32, `otpauth://` pars
 ## Download
 
 - **Web app (recommended):** open **https://usenalvo.github.io/signet/** and choose **Install** (Chrome, Edge) or **Add to Home Screen** (Safari). It works offline after the first visit.
-- **Everything else** is on the [latest release](https://github.com/usenalvo/signet/releases/latest):
-  - `signet-setup-*.exe` or `signet-desktop-*.exe`: Windows desktop app. It isn't code-signed, so Windows SmartScreen will warn; choose **More info → Run anyway**.
-  - `signet-extension-*.zip`: browser extension for Chrome and Edge. Unzip it, open `chrome://extensions`, turn on **Developer mode**, and **Load unpacked** the unzipped folder.
-  - `signet-android-*-debug-untested.apk`: Android app. **Untested:** it builds and its unit tests pass, but it has not been run on a phone yet. Debug-signed; Android will ask you to allow installs from your browser or file manager.
+- **Everything else** is on the [latest release](https://github.com/usenalvo/signet/releases/latest). Direct links for 1.1.0:
+  - [**Windows installer**](https://github.com/usenalvo/signet/releases/download/v1.1.0/signet-setup-1.1.0-x64.exe) (`signet-setup-1.1.0-x64.exe`, 1.2 MB), or the [**app without installing**](https://github.com/usenalvo/signet/releases/download/v1.1.0/signet-desktop-1.1.0-x64.exe) (`signet-desktop-1.1.0-x64.exe`, 3.1 MB). It isn't code-signed, so Windows SmartScreen will warn; choose **More info → Run anyway**.
+  - [**Browser extension**](https://github.com/usenalvo/signet/releases/download/v1.1.0/signet-extension-1.1.0.zip) (`signet-extension-1.1.0.zip`) for Chrome and Edge. Unzip it, open `chrome://extensions`, turn on **Developer mode**, and **Load unpacked** the unzipped folder.
+  - [**Android app**](https://github.com/usenalvo/signet/releases/download/v1.1.0/signet-android-1.1.0-debug-untested.apk) (`signet-android-1.1.0-debug-untested.apk`). **Untested:** it builds and its unit tests pass, but it has not been run on a phone yet. Debug-signed; Android will ask you to allow installs from your browser or file manager.
 - **CLI:** clone the repo and run `node cli/signet.js` (Node 20+), or `npm link` for a `signet` command.
 
 iOS and macOS builds aren't published yet. The iOS app needs to be built in Xcode (see [iOS app and widget](#ios-app-and-widget)).
