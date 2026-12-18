@@ -1,0 +1,25 @@
+{
+  "name": "signet",
+  "version": "1.0.0",
+  "description": "Signet: a local-only TOTP/HOTP authenticator (PWA + CLI).",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "signet": "cli/signet.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "serve": "node scripts/serve.js",
+    "cli": "node cli/signet.js",
+    "build:icons": "node scripts/build-issuer-icons.js && node scripts/make-app-icons.js",
+    "vendor": "node scripts/vendor.js"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "simple-icons": "^16.41.0"
+  }
+}
