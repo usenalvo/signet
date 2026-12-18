@@ -309,6 +309,21 @@ The items that v1 left out are now implemented (sections above and below). These
 - `npm run build:icons` regenerates `web/core/issuer-icons.js` from simple-icons, and the PNG app icons from a tiny built-in rasterizer. Edit the slug list in `scripts/build-issuer-icons.js` to add issuers.
 - When you add or rename a file under `web/`, update the precache list in `web/sw.js` and bump `VERSION`.
 
+### Releasing
+
+`.github/workflows/release.yml` builds and publishes a release when you push a version tag:
+
+```sh
+node scripts/version.js set 1.2.0      # updates the version everywhere, and the links in this README
+git commit -am "Release 1.2.0"
+git tag v1.2.0
+git push origin main v1.2.0
+```
+
+It checks that every file has the tag's version, runs the tests, builds the Windows installer and app, the Android APK and the extension zip, then creates the GitHub release with checksums. To try a build without publishing, run the workflow by hand from the Actions tab; the files are attached to the run.
+
+**Android signing key:** Android only updates an installed app when the new APK is signed with the same key. Store one key as the repository secret `ANDROID_DEBUG_KEYSTORE_BASE64` (a base64-encoded debug keystore, such as your own `~/.android/debug.keystore`) and keep a backup of it. Without the secret, each build uses a throwaway key and people would have to uninstall Signet, and lose its vault, to update.
+
 ### Licenses
 
 The bundled third-party code is jsQR (Apache-2.0, `web/vendor/jsQR.LICENSE.txt`), qrcode-generator by Kazuhiko Arase (MIT, license header kept in `web/vendor/qrcode.esm.js`), and the brand icon paths from simple-icons (CC0-1.0). Brand names and logos belong to their owners and are used only to identify accounts.
