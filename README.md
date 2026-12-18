@@ -52,7 +52,7 @@ web/
   js/            browser-only UI, storage, WebAuthn, QR scanning
   vendor/        jsQR (decoder, Apache-2.0), qrcode-generator (encoder, MIT)
 cli/signet.js
-extension/       browser extension source (built into dist/extension/)
+extension/       browser extension (run npm run build:extension, then load this folder)
 desktop/         Tauri shell for Windows, macOS, Linux
 android/         Android shell (Kotlin, WebView) and widget
 ios/             iOS shell (SwiftUI, WKWebView) and WidgetKit widget
@@ -207,10 +207,10 @@ Make a backup in the app: **Settings → Export encrypted backup**.
 Chrome and Edge (Manifest V3, version 120 or later). Firefox isn't packaged.
 
 ```sh
-npm run build:extension   # writes dist/extension/
+npm run build:extension   # copies the shared files from web/ into extension/
 ```
 
-Then open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, choose **Load unpacked**, and pick `dist/extension`.
+Then open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, choose **Load unpacked**, and pick the `extension` folder. Run the build first: without it the folder is missing its icons and shared code, and the browser reports that it can't load `icons/icon-16.png`. Rerun it after changing anything in `web/core` or `web/js`, then reload the extension.
 
 - **Your vault:** in the app, use **Settings → Export encrypted backup**, then pick that `.signet` file in the popup. The extension stores the file exactly as exported (still encrypted) in `chrome.storage.local`. Unlocking decrypts it into `chrome.storage.session`, which is memory-only, cleared when the browser exits, and readable only by the extension's own pages, not by websites.
 - **Auto-lock** after 5, 15 or 60 minutes, or only when the browser closes. It also locks when the computer locks.
@@ -287,7 +287,7 @@ The items that v1 left out are now implemented (sections above and below). These
 ## Development notes
 
 - `npm run vendor` copies jsQR and qrcode-generator from `node_modules` into `web/vendor/`.
-- `npm run build:extension` assembles `dist/extension/` from `extension/` plus the shared files in `web/`.
+- `npm run build:extension` copies the shared files from `web/` into `extension/core`, `extension/js` and `extension/icons` (git-ignored).
 - Test fixtures `test/fixtures/raivo-*.zip` were made with Windows' bsdtar (`tar -a -cf … --options zip:encryption=aes256|aes128|zipcrypt`).
 - `npm run build:icons` regenerates `web/core/issuer-icons.js` from simple-icons, and the PNG app icons from a tiny built-in rasterizer. Edit the slug list in `scripts/build-issuer-icons.js` to add issuers.
 - When you add or rename a file under `web/`, update the precache list in `web/sw.js` and bump `VERSION`.
