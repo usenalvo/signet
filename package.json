@@ -16,10 +16,12 @@
     "serve": "node scripts/serve.js",
     "cli": "node cli/signet.js",
     "build:icons": "node scripts/build-issuer-icons.js && node scripts/make-app-icons.js",
-    "vendor": "node scripts/vendor.js"
+    "vendor": "node scripts/vendor.js",
+    "build:extension": "node scripts/build-extension.js"
   },
   "devDependencies": {
     "jsqr": "^1.4.0",
+    "qrcode-generator": "^2.0.4",
     "simple-icons": "^16.41.0"
   }
 }

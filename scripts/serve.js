@@ -7,7 +7,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('../web/', import.meta.url));
+const rootArg = process.argv.indexOf('--root');
+const root = fileURLToPath(new URL(rootArg > -1 ? `../${process.argv[rootArg + 1].replace(/\/?$/, '/')}` : '../web/', import.meta.url));
 const portArg = process.argv.indexOf('--port');
 const port = Number(portArg > -1 ? process.argv[portArg + 1] : process.env.PORT || 5173);
 

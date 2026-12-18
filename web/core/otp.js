@@ -2,6 +2,7 @@
 // Works unchanged in browsers and in Node >= 20 (globalThis.crypto).
 
 import { base32Decode } from './base32.js';
+import { md5, toHex } from './md5.js';
 
 export const ALGORITHMS = Object.freeze({
   SHA1: 'SHA-1',
@@ -86,13 +87,74 @@ export async function totp(secret, timeMs, { algorithm = 'SHA1', digits = 6, per
   return hotp(secret, totpCounter(timeMs, period), { algorithm, digits });
 }
 
+// ---- Non-RFC schemes ------------------------------------------------------
+
+async function truncated31(secret, counter, algorithm) {
+  const key = await hmacKey(secret, algorithm);
+  const h = new Uint8Array(await subtle.sign('HMAC', key, counterBytes(counter)));
+  const offset = h[h.length - 1] & 0x0f;
+  return ((h[offset] & 0x7f) * 0x1000000) + (h[offset + 1] << 16) + (h[offset + 2] << 8) + h[offset + 3];
+}
+
+const STEAM_ALPHABET = '23456789BCDFGHJKMNPQRTVWXY';
+
+/** Steam Guard: TOTP-SHA1/30s, rendered as 5 characters from Steam's alphabet. */
+export async function steam(secret, timeMs) {
+  let v = await truncated31(secret, totpCounter(timeMs, 30), 'SHA1');
+  let out = '';
+  for (let i = 0; i < 5; i++) {
+    out += STEAM_ALPHABET[v % 26];
+    v = Math.floor(v / 26);
+  }
+  return out;
+}
+
+/** Mobile-OTP (motp.sourceforge.net): md5(epoch/10 + hex(secret) + pin), first 6 hex digits. */
+export function motp(secret, pin, timeMs, { period = 10, digits = 6 } = {}) {
+  const hex = toHex(secret);
+  const t = Math.floor(timeMs / 1000 / period);
+  return toHex(md5(new TextEncoder().encode(`${t}${hex}${pin}`))).slice(0, digits);
+}
+
+/** Yandex.Key: HMAC-SHA256 keyed by SHA-256(pin || secret[0..16]), 8 lowercase letters. */
+export async function yandex(secret, pin, timeMs, { period = 30, digits = 8 } = {}) {
+  const material = new Uint8Array([...new TextEncoder().encode(pin), ...secret.subarray(0, 16)]);
+  let keyHash = new Uint8Array(await subtle.digest('SHA-256', material));
+  if (keyHash[0] === 0) keyHash = keyHash.subarray(1);
+  const key = await subtle.importKey('raw', keyHash, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const h = new Uint8Array(await subtle.sign('HMAC', key, counterBytes(totpCounter(timeMs, period))));
+  const offset = h[h.length - 1] & 0x0f;
+  h[offset] &= 0x7f;
+  let v = 0n;
+  for (let i = 0; i < 8; i++) v = (v << 8n) | BigInt(h[offset + i]);
+  v %= 26n ** BigInt(digits);
+  const chars = new Array(digits);
+  for (let i = digits - 1; i >= 0; i--) {
+    chars[i] = String.fromCharCode(97 + Number(v % 26n));
+    v /= 26n;
+  }
+  return chars.join('');
+}
+
+export const TIME_BASED = new Set(['totp', 'steam', 'motp', 'yandex']);
+
 /** Code for a stored account object (base32 secret). */
 export async function codeForAccount(account, timeMs = Date.now(), offsetSteps = 0) {
   const secret = base32Decode(account.secret);
-  const opts = { algorithm: account.algorithm, digits: account.digits };
-  if (account.type === 'hotp') return hotp(secret, account.counter ?? 0, opts);
-  const counter = totpCounter(timeMs, account.period) + offsetSteps;
-  return hotp(secret, counter, opts);
+  const period = account.period ?? 30;
+  const t = timeMs + offsetSteps * period * 1000;
+  switch (account.type) {
+    case 'hotp':
+      return hotp(secret, account.counter ?? 0, { algorithm: account.algorithm, digits: account.digits });
+    case 'steam':
+      return steam(secret, t);
+    case 'motp':
+      return motp(secret, account.pin ?? '', t, { period, digits: account.digits });
+    case 'yandex':
+      return yandex(secret, account.pin ?? '', t, { period, digits: account.digits });
+    default:
+      return hotp(secret, totpCounter(timeMs, period) + offsetSteps, { algorithm: account.algorithm, digits: account.digits });
+  }
 }
 
 // ---- Self-test against the RFC appendices --------------------------------

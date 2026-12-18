@@ -22,7 +22,7 @@ import { enrollDevice, evaluateDevice } from './webauthn.js';
 const KEY = 'signet.store.v1';
 const PREFS_KEY = 'signet.prefs.v1';
 
-export const DEFAULT_PREFS = { theme: 'system', privacy: false, showNext: true, autoLockMinutes: 5 };
+export const DEFAULT_PREFS = { theme: 'system', privacy: false, showNext: true, autoLockMinutes: 5, clearClipboardSeconds: 30 };
 
 export function loadPrefs() {
   try {

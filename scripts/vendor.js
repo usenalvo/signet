@@ -4,6 +4,11 @@ import { copyFileSync, mkdirSync } from 'node:fs';
 
 const dest = new URL('../web/vendor/', import.meta.url);
 mkdirSync(dest, { recursive: true });
-copyFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import.meta.url), new URL('jsQR.js', dest));
-copyFileSync(new URL('../node_modules/jsqr/LICENSE', import.meta.url), new URL('jsQR.LICENSE.txt', dest));
-console.log('Vendored jsQR into web/vendor/');
+const nm = (p) => new URL(`../node_modules/${p}`, import.meta.url);
+
+// jsQR (Apache-2.0): QR decoding fallback where BarcodeDetector is missing.
+copyFileSync(nm('jsqr/dist/jsQR.js'), new URL('jsQR.js', dest));
+copyFileSync(nm('jsqr/LICENSE'), new URL('jsQR.LICENSE.txt', dest));
+// qrcode-generator (MIT, license header kept in the file): QR encoding.
+copyFileSync(nm('qrcode-generator/dist/qrcode.mjs'), new URL('qrcode.esm.js', dest));
+console.log('Vendored jsQR and qrcode-generator into web/vendor/');

@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Signet CLI: reads an encrypted Signet backup (.signet) and prints live codes.
-// Shares its crypto and OTP code with the web app (web/core). Read-only: it
-// never writes to the vault file, and it never prints secret keys.
+// Shares its crypto and OTP code with the web app (web/core). It writes to the
+// vault file only for `signet next`, and never prints secret keys (except
+// inside the QR code `signet qr` draws, after asking).
 
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { decryptExport } from '../web/core/vault-crypto.js';
+import { decryptExport, encryptExport } from '../web/core/vault-crypto.js';
 import { codeForAccount, secondsRemaining, selfTest } from '../web/core/otp.js';
+import { toOtpauthUri, TYPE_LABELS } from '../web/core/account.js';
+import { qrTerminal } from '../web/core/qr.js';
 
 const HELP = `Signet CLI
 
@@ -14,15 +17,23 @@ Usage
   signet <vault.signet> [options]      Live codes (refreshes every second)
   signet codes <vault.signet> [options]
   signet list <vault.signet>           Accounts only, no codes
+  signet next <vault.signet> -f <name> Advance a counter-based (HOTP) account,
+                                       save the file, and print the new code
+  signet qr <vault.signet> -f <name>   Draw one account as a QR code to scan
+                                       into another app (shows the secret)
   signet selftest                      Check the RFC 4226 / RFC 6238 test vectors
 
 Options
   -f, --filter <text>   Only accounts whose issuer, name or tag contains <text>
   -1, --once            Print codes once and exit (default when not a terminal)
       --json            Print codes once as JSON (implies --once)
+  -c, --copy            With next: also copy the new code
+  -y, --yes             With qr: skip the confirmation
   -h, --help            Show this help
 
 While live, press 1-9 to copy that row's code to the clipboard, q to quit.
+Copied codes are cleared from the clipboard after 30 seconds if they are still
+there (set SIGNET_CLEAR_CLIPBOARD=0 to keep them, or another number of seconds).
 
 The passphrase is read from the SIGNET_PASSPHRASE environment variable if set,
 otherwise prompted for without echo.`;
@@ -35,19 +46,21 @@ const red = c('31');
 const green = c('32');
 
 function parseArgs(argv) {
-  const opts = { cmd: 'codes', file: null, filter: '', once: false, json: false };
+  const opts = { cmd: 'codes', file: null, filter: '', once: false, json: false, copy: false, yes: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h' || a === '--help') opts.help = true;
     else if (a === '-1' || a === '--once') opts.once = true;
     else if (a === '--json') opts.json = opts.once = true;
+    else if (a === '-c' || a === '--copy') opts.copy = true;
+    else if (a === '-y' || a === '--yes') opts.yes = true;
     else if (a === '-f' || a === '--filter') opts.filter = argv[++i] ?? '';
     else if (a.startsWith('--filter=')) opts.filter = a.slice(9);
     else if (a.startsWith('-')) throw new Error(`Unknown option ${a}`);
     else rest.push(a);
   }
-  if (['codes', 'list', 'selftest'].includes(rest[0])) opts.cmd = rest.shift();
+  if (['codes', 'list', 'next', 'qr', 'selftest'].includes(rest[0])) opts.cmd = rest.shift();
   opts.file = rest[0] ?? null;
   return opts;
 }
@@ -86,6 +99,16 @@ function promptHidden(question) {
   });
 }
 
+async function promptVisible(question) {
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
 function copyToClipboard(text) {
   const candidates =
     process.platform === 'win32' ? [['clip']] :
@@ -104,8 +127,51 @@ function copyToClipboard(text) {
   });
 }
 
+function readClipboard() {
+  const candidates =
+    process.platform === 'win32' ? [['powershell', '-NoProfile', '-Command', 'Get-Clipboard -Raw']] :
+    process.platform === 'darwin' ? [['pbpaste']] :
+    [['wl-paste', '--no-newline'], ['xclip', '-selection', 'clipboard', '-o'], ['xsel', '--clipboard', '--output']];
+  return new Promise((resolve) => {
+    const tryNext = (i) => {
+      if (i >= candidates.length) return resolve(null);
+      const [cmd, ...args] = candidates[i];
+      let out = '';
+      const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+      p.stdout.on('data', (d) => (out += d));
+      p.on('error', () => tryNext(i + 1));
+      p.on('close', (code) => (code === 0 ? resolve(out.trim()) : tryNext(i + 1)));
+    };
+    tryNext(0);
+  });
+}
+
+const CLEAR_AFTER = Number(process.env.SIGNET_CLEAR_CLIPBOARD ?? 30);
+let clearTimer = null;
+
+/** Copy, then clear after CLEAR_AFTER seconds if the clipboard still holds the code. */
+async function copyWithClear(code, { wait = false } = {}) {
+  const ok = await copyToClipboard(code);
+  if (!ok || !(CLEAR_AFTER > 0)) return ok;
+  clearTimeout(clearTimer);
+  const clear = async () => {
+    const now = await readClipboard();
+    if (now === null || now === code) await copyToClipboard('');
+  };
+  if (wait) {
+    process.stderr.write(dim(`Clearing the clipboard in ${CLEAR_AFTER}s (Ctrl+C to leave it)…\n`));
+    await new Promise((r) => (clearTimer = setTimeout(r, CLEAR_AFTER * 1000)));
+    await clear();
+  } else {
+    clearTimer = setTimeout(clear, CLEAR_AFTER * 1000);
+    clearTimer.unref?.();
+  }
+  return ok;
+}
+
 const name = (a) => a.issuer || a.account;
 const fmtCode = (code) => {
+  if (code.length <= 5) return code;
   const cut = code.length === 8 ? 4 : 3;
   return `${code.slice(0, cut)} ${code.slice(cut)}`;
 };
@@ -126,7 +192,7 @@ async function snapshot(accounts, now = Date.now()) {
       account: a.account,
       type: a.type,
       code: await codeForAccount(a, now),
-      remaining: a.type === 'totp' ? Math.ceil(secondsRemaining(now, a.period)) : null,
+      remaining: a.type !== 'hotp' ? Math.ceil(secondsRemaining(now, a.period)) : null,
       period: a.period,
       counter: a.type === 'hotp' ? a.counter : undefined,
     })),
@@ -143,7 +209,7 @@ function renderRows(rows, { numbered }) {
       const idx = numbered ? dim(String(i + 1).padStart(3)) + '  ' : '';
       const text = fmtCode(r.code).padStart(codeW);
       const code = r.remaining !== null && r.remaining <= 5 ? red(bold(text)) : bold(text);
-      const tail = r.type === 'totp' ? `${bar(r.remaining, r.period)} ${dim(String(r.remaining).padStart(2) + 's')}` : dim(`counter ${r.counter}`);
+      const tail = r.type !== 'hotp' ? `${bar(r.remaining, r.period)} ${dim(String(r.remaining).padStart(2) + 's')}` : dim(`counter ${r.counter}`);
       return `${idx}${pad(name(r), nameW)}${dim(pad(r.issuer ? r.account : '', acctW))}  ${code}   ${tail}`;
     })
     .join('\n');
@@ -160,8 +226,15 @@ async function live(accounts) {
     const footer = Date.now() < messageUntil ? message : dim('1-9 copy   q quit');
     out.write(`\x1b[H\x1b[2J${header}\n\n${renderRows(rows, { numbered: true })}\n\n${footer}\n`);
   };
-  const quit = () => {
+  const quit = async () => {
     out.write('\x1b[?25h\x1b[?1049l');
+    if (clearTimer) {
+      // Don't leave a code behind just because we quit before the timer fired.
+      clearTimeout(clearTimer);
+      const last = rows.map((r) => r.code);
+      const now = await readClipboard();
+      if (now !== null && last.includes(now)) await copyToClipboard('');
+    }
     process.exit(0);
   };
   out.write('\x1b[?1049h\x1b[?25l'); // alternate screen, hide cursor
@@ -175,7 +248,7 @@ async function live(accounts) {
       if (key === 'q' || key === '\u0003' || key === '\u001b') quit();
       const n = Number(key);
       if (Number.isInteger(n) && n >= 1 && n <= Math.min(9, rows.length)) {
-        const ok = await copyToClipboard(rows[n - 1].code);
+        const ok = await copyWithClear(rows[n - 1].code);
         message = ok ? green(`Copied code for ${name(rows[n - 1])}`) : red('No clipboard tool found (clip, pbcopy, wl-copy, xclip or xsel)');
         messageUntil = Date.now() + 2000;
         draw();
@@ -245,11 +318,17 @@ async function main() {
 
   if (opts.cmd === 'list') {
     for (const a of accounts) {
-      const meta = a.type === 'hotp' ? `HOTP, ${a.algorithm}, ${a.digits} digits` : `${a.algorithm}, ${a.digits} digits, ${a.period}s`;
+      const meta =
+        a.type === 'hotp' ? `HOTP, ${a.algorithm}, ${a.digits} digits, counter ${a.counter}` :
+        a.type === 'totp' ? `${a.algorithm}, ${a.digits} digits, ${a.period}s` :
+        `${TYPE_LABELS[a.type] ?? a.type}, ${a.period}s`;
       console.log(`${pad(name(a), 24)}${dim(pad(a.issuer ? a.account : '', 30))}${dim(meta)}${a.tags?.length ? '  ' + a.tags.map((t) => `#${t}`).join(' ') : ''}`);
     }
     return;
   }
+
+  if (opts.cmd === 'next') return advance(opts, envelope, passphrase, payload, accounts);
+  if (opts.cmd === 'qr') return showQr(opts, accounts);
 
   if (opts.json) {
     const rows = await snapshot(accounts);
@@ -263,4 +342,64 @@ async function main() {
   await live(accounts);
 }
 
-main();
+function pickOne(opts, accounts, what) {
+  if (!opts.filter) {
+    console.error(`Name the account with -f, for example: signet ${opts.cmd} vault.signet -f github`);
+    process.exit(2);
+  }
+  const pool = what ? accounts.filter(what) : accounts;
+  const exact = pool.filter((a) => [a.issuer, a.account, `${a.issuer}:${a.account}`].some((s) => String(s).toLowerCase() === opts.filter.toLowerCase()));
+  const hits = exact.length ? exact : pool;
+  if (hits.length !== 1) {
+    console.error(hits.length ? `“${opts.filter}” matches ${hits.length} accounts; be more specific:` : `No ${what ? 'counter-based ' : ''}account matches “${opts.filter}”.`);
+    for (const a of hits) console.error(`  ${a.issuer}${a.issuer && a.account ? ':' : ''}${a.account}`);
+    process.exit(1);
+  }
+  return hits[0];
+}
+
+async function advance(opts, envelope, passphrase, payload, accounts) {
+  const target = pickOne(opts, accounts, (a) => a.type === 'hotp');
+  const stored = payload.accounts.find((a) => a.id === target.id);
+  stored.counter += 1;
+  stored.updatedAt = Date.now();
+  const code = await codeForAccount(stored, Date.now());
+  // Same passphrase and work factor; fresh salt and IV. Write next to the
+  // original and rename over it so a crash can't leave a half-written vault.
+  const next = await encryptExport(payload, passphrase, { iterations: envelope.kdf.iterations });
+  const check = await decryptExport(next, passphrase);
+  if (check.accounts.find((a) => a.id === target.id)?.counter !== stored.counter) throw new Error('Re-encrypted file did not verify; nothing was written.');
+  const tmp = `${opts.file}.${process.pid}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+    await rename(tmp, opts.file);
+  } catch (e) {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
+  console.log(`${bold(fmtCode(code))}  ${dim(`${name(stored)}, counter ${stored.counter}`)}`);
+  console.error(dim(`Saved ${opts.file}. Import it into the app (or keep using this file) so the counter stays in step.`));
+  if (opts.copy) {
+    if (await copyWithClear(code, { wait: true })) return;
+    console.error(red('No clipboard tool found (clip, pbcopy, wl-copy, xclip or xsel)'));
+  }
+}
+
+async function showQr(opts, accounts) {
+  const a = pickOne(opts, accounts);
+  if (!opts.yes) {
+    if (!process.stdin.isTTY) {
+      console.error('This shows the secret key. Run it in a terminal, or pass --yes.');
+      process.exit(2);
+    }
+    const ans = await promptVisible(`The QR code contains the secret key for ${name(a)}. Anyone who sees it can copy the account. Show it? [y/N] `);
+    if (!/^y(es)?$/i.test(ans.trim())) return;
+  }
+  console.log(qrTerminal(toOtpauthUri(a)));
+  console.log(dim(`${name(a)}${a.issuer && a.account ? ` (${a.account})` : ''}. Clear your terminal when you're done.`));
+}
+
+main().catch((e) => {
+  console.error(red(e.message));
+  process.exit(1);
+});

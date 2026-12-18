@@ -3,10 +3,11 @@
 // Supported:
 //   - Signet encrypted vault (.signet)                 -> needs passphrase
 //   - Google Authenticator "Transfer accounts" QR       (otpauth-migration://)
-//   - Aegis JSON export, unencrypted                    (encrypted: not supported, scrypt)
+//   - Aegis JSON export, plain or encrypted             (scrypt + AES-GCM)
 //   - 2FAS backup (.2fas), plain or password-protected  (PBKDF2-SHA256 / AES-GCM)
-//   - Raivo OTP JSON (the .json inside Raivo's export ZIP)
+//   - Raivo OTP export: the password-protected ZIP, or the JSON inside it
 //   - Any text with one otpauth:// URI per line         (Ente Auth plain export, etc.)
+// Steam Guard, mOTP and Yandex Key entries are imported where the source has them.
 //
 // Every importer returns { accounts, skipped: [{ name, reason }] }.
 
@@ -14,6 +15,9 @@ import { makeAccount, parseOtpauthUri } from './account.js';
 import { base32Encode } from './base32.js';
 import { fromBase64, utf8 } from './bytes.js';
 import { decryptExport, isSignetExport } from './vault-crypto.js';
+import { scrypt } from './scrypt.js';
+import { fromHex } from './md5.js';
+import { isZip, readZipEntries, readZipEntry, ZipPasswordError } from './zip.js';
 
 export class PassphraseRequired extends Error {
   constructor(format) {
@@ -153,16 +157,46 @@ export function importGoogleMigration(uri) {
 
 // ---- Aegis ----------------------------------------------------------------
 
-export function importAegis(json) {
-  if (json?.header?.slots || typeof json?.db === 'string') {
-    throw new Error('This Aegis export is encrypted. In Aegis, export again with encryption turned off, import it, then delete that file.');
+/**
+ * Opens an encrypted Aegis vault: scrypt(password) unwraps the master key from
+ * a password slot (AES-256-GCM), which then decrypts the database.
+ */
+export async function decryptAegis(json, password) {
+  const subtle = globalThis.crypto.subtle;
+  const slots = (json.header?.slots ?? []).filter((s) => s.type === 1);
+  if (!slots.length) throw new Error('This Aegis vault has no password slot (only biometric). Add a password in Aegis first.');
+  const pw = utf8.encode(password);
+  let masterKey = null;
+  for (const slot of slots) {
+    const derived = await scrypt(pw, fromHex(slot.salt), slot.n, slot.r, slot.p, 32);
+    const kek = await subtle.importKey('raw', derived, 'AES-GCM', false, ['decrypt']);
+    try {
+      const wrapped = new Uint8Array([...fromHex(slot.key), ...fromHex(slot.key_params.tag)]);
+      masterKey = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromHex(slot.key_params.nonce) }, kek, wrapped));
+      break;
+    } catch {
+      /* try the next password slot */
+    }
   }
-  const db = json?.db;
+  if (!masterKey) throw new Error('Wrong password for this Aegis vault.');
+  const key = await subtle.importKey('raw', masterKey, 'AES-GCM', false, ['decrypt']);
+  masterKey.fill(0);
+  const ct = new Uint8Array([...fromBase64(json.db), ...fromHex(json.header.params.tag)]);
+  const pt = await subtle.decrypt({ name: 'AES-GCM', iv: fromHex(json.header.params.nonce) }, key, ct);
+  return JSON.parse(utf8.decode(new Uint8Array(pt)));
+}
+
+export async function importAegis(json, password) {
+  let db = json?.db;
+  if (json?.header?.slots || typeof db === 'string') {
+    if (!password) throw new PassphraseRequired('Aegis');
+    db = await decryptAegis(json, password);
+  }
   if (!db || !Array.isArray(db.entries)) throw new Error('This doesn’t look like an Aegis export.');
   const groupNames = new Map((db.groups ?? []).map((g) => [g.uuid, g.name]));
   return collect(db.entries, (e) => {
     const type = String(e.type).toLowerCase();
-    if (type !== 'totp' && type !== 'hotp') throw new Error(`${e.type} entries aren’t supported.`);
+    if (!['totp', 'hotp', 'steam', 'motp', 'yandex'].includes(type)) throw new Error(`${e.type} entries aren’t supported.`);
     const tags = [];
     if (Array.isArray(e.groups)) for (const g of e.groups) if (groupNames.has(g)) tags.push(groupNames.get(g));
     if (typeof e.group === 'string' && e.group) tags.push(e.group); // older Aegis versions
@@ -175,6 +209,7 @@ export function importAegis(json) {
       digits: e.info?.digits,
       period: e.info?.period,
       counter: e.info?.counter,
+      pin: e.info?.pin,
       pinned: e.favorite,
       tags,
     });
@@ -214,7 +249,7 @@ export async function import2fas(json, password) {
   return collect(sorted, (s) => {
     const otp = s.otp ?? {};
     const tokenType = String(otp.tokenType ?? 'TOTP').toUpperCase();
-    if (tokenType !== 'TOTP' && tokenType !== 'HOTP') throw new Error(`${tokenType} entries aren’t supported.`);
+    if (!['TOTP', 'HOTP', 'STEAM'].includes(tokenType)) throw new Error(`${tokenType} entries aren’t supported.`);
     return makeAccount({
       type: tokenType.toLowerCase(),
       issuer: otp.issuer || s.name,
@@ -264,13 +299,36 @@ export function importUriList(text) {
   return result;
 }
 
+/** Raivo's export: a password-protected ZIP holding raivo-otp-export.json. */
+export async function importRaivoZip(bytes, password) {
+  const zip = readZipEntries(bytes);
+  const entry = zip.entries.find((e) => /\.json$/i.test(e.name) && !e.name.startsWith('__MACOSX'));
+  if (!entry) throw new Error('This ZIP has no Raivo export inside.');
+  if (entry.flags & 1 && !password) throw new PassphraseRequired('Raivo');
+  let data;
+  try {
+    data = await readZipEntry(zip, entry, password ?? null);
+  } catch (e) {
+    if (e instanceof ZipPasswordError) throw new Error('Wrong password for this Raivo export.');
+    throw e;
+  }
+  return importRaivo(JSON.parse(utf8.decode(data)));
+}
+
 // ---- Detection ------------------------------------------------------------
 
 /**
- * Detects the format of a file's text and imports it.
+ * Detects the format of a file and imports it. Accepts text, or raw bytes
+ * (needed for ZIP archives).
  * @returns {Promise<{format: string, accounts: object[], skipped: object[]}>}
  */
-export async function importAny(text, { passphrase } = {}) {
+export async function importAny(input, { passphrase } = {}) {
+  if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (isZip(bytes)) return { format: 'Raivo', ...(await importRaivoZip(bytes, passphrase)) };
+    input = utf8.decode(bytes);
+  }
+  const text = input;
   const trimmed = String(text).replace(/^\uFEFF/, '').trim();
   if (/^otpauth(-migration)?:\/\//i.test(trimmed)) {
     return { format: 'link list', ...importUriList(trimmed) };
@@ -289,7 +347,7 @@ export async function importAny(text, { passphrase } = {}) {
       ...collect(payload.accounts ?? [], (a) => makeAccount({ ...a, deletedAt: null })),
     };
   }
-  if (json?.header && json?.db !== undefined) return { format: 'Aegis', ...importAegis(json) };
+  if (json?.header && json?.db !== undefined) return { format: 'Aegis', ...(await importAegis(json, passphrase)) };
   if (json?.schemaVersion !== undefined && (json.services || json.servicesEncrypted)) {
     return { format: '2FAS', ...(await import2fas(json, passphrase)) };
   }

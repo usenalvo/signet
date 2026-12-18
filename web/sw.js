@@ -1,13 +1,14 @@
 // Offline shell. Network-first for our own files (so updates arrive on the
 // next load), falling back to the cache when offline. Nothing cross-origin is
 // ever fetched. Bump VERSION when the file list changes.
-const VERSION = 'signet-v1.0.0';
+const VERSION = 'signet-v1.1.0';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/store.js', 'js/scanner.js', 'js/webauthn.js', 'js/icons.js', 'js/ui.js',
   'core/base32.js', 'core/otp.js', 'core/account.js', 'core/bytes.js', 'core/vault-crypto.js',
-  'core/importers.js', 'core/issuer-icons.js',
-  'vendor/jsQR.js',
+  'core/importers.js', 'core/issuer-icons.js', 'core/scrypt.js', 'core/md5.js', 'core/zip.js',
+  'core/exporters.js', 'core/qr.js',
+  'vendor/jsQR.js', 'vendor/qrcode.esm.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
 ];
 

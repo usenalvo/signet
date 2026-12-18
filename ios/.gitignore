@@ -1,0 +1,4 @@
+*.xcodeproj/
+DerivedData/
+Signet/Info.plist
+SignetWidget/Info.plist

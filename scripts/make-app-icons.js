@@ -76,6 +76,8 @@ mkdirSync(dir, { recursive: true });
 for (const [name, size, maskable] of [
   ['icon-192.png', 192, false], ['icon-512.png', 512, false],
   ['maskable-512.png', 512, true], ['apple-touch-icon.png', 180, true],
+  // Browser extension toolbar and store sizes
+  ['icon-16.png', 16, false], ['icon-32.png', 32, false], ['icon-48.png', 48, false], ['icon-128.png', 128, false],
 ]) {
   writeFileSync(new URL(name, dir), render(size, { maskable }));
 }
@@ -83,4 +85,26 @@ writeFileSync(
   new URL('icon.svg', dir),
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14.4" fill="#0c0d10"/><circle cx="32" cy="32" r="16.3" fill="none" stroke="#f4f5f7" stroke-width="4.5"/><circle cx="32" cy="32" r="6.7" fill="#f4f5f7"/></svg>\n`,
 );
-console.log('Wrote app icons to web/icons/');
+// Desktop (Tauri) icons, including a Windows .ico that embeds PNG frames.
+const desk = new URL('../desktop/icons/', import.meta.url);
+mkdirSync(desk, { recursive: true });
+const frames = [16, 24, 32, 48, 64, 128, 256].map((size) => [size, render(size, { maskable: false })]);
+for (const [size, data] of frames) if ([32, 128, 256].includes(size)) writeFileSync(new URL(size === 256 ? 'icon.png' : `${size}x${size}.png`, desk), data);
+writeFileSync(new URL('128x128@2x.png', desk), render(256, { maskable: false }));
+const header = Buffer.alloc(6);
+header.writeUInt16LE(1, 2);
+header.writeUInt16LE(frames.length, 4);
+let offset = 6 + 16 * frames.length;
+const entries = frames.map(([size, data]) => {
+  const e = Buffer.alloc(16);
+  e[0] = size === 256 ? 0 : size;
+  e[1] = size === 256 ? 0 : size;
+  e.writeUInt16LE(1, 4);
+  e.writeUInt16LE(32, 6);
+  e.writeUInt32LE(data.length, 8);
+  e.writeUInt32LE(offset, 12);
+  offset += data.length;
+  return e;
+});
+writeFileSync(new URL('icon.ico', desk), Buffer.concat([header, ...entries, ...frames.map(([, d]) => d)]));
+console.log('Wrote app icons to web/icons/ and desktop/icons/');

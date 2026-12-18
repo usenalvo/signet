@@ -92,7 +92,7 @@ test('imports a Google Authenticator migration link', async () => {
 test('imports Aegis, 2FAS, Raivo and URI lists', async () => {
   const aegis = { version: 1, header: { slots: null, params: null }, db: { version: 3, groups: [{ uuid: 'g1', name: 'Work' }], entries: [
     { type: 'totp', name: 'me', issuer: 'GitHub', favorite: true, groups: ['g1'], info: { secret: 'JBSWY3DPEHPK3PXP', algo: 'SHA1', digits: 6, period: 30 } },
-    { type: 'steam', name: 's', issuer: 'Steam', info: { secret: 'JBSWY3DPEHPK3PXP', algo: 'SHA1', digits: 5, period: 30 } },
+    { type: 'motp', name: 'm', issuer: 'NoPin', info: { secret: 'JBSWY3DPEHPK3PXP', algo: 'MD5', digits: 6, period: 10 } },
   ] } };
   let r = await importAny(JSON.stringify(aegis));
   assert.equal(r.format, 'Aegis');

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Signet</string>
+    <string name="widget_description">Two-factor codes for the accounts you choose. Tap to show them.</string>
+    <string name="widget_empty">Choose accounts in Signet, Settings, Home screen.</string>
+    <string name="widget_hint">Tap to show codes</string>
+</resources>
